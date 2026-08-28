@@ -1,0 +1,19 @@
+# Isolated CODEX_HOME for rwia night runs — your personal ~/.codex is never touched.
+# The night runner copies this to config.toml on first use (config.toml itself is
+# untracked because codex appends per-workspace trust entries to it at runtime).
+# wire_api MUST be "responses": codex >= 0.150 dropped the chat wire, and oMLX
+# serves /v1/responses natively.
+
+model = "Qwen3.8-27B-oQ4e-mtp"
+model_provider = "omlx"
+approval_policy = "never"
+sandbox_mode = "workspace-write"
+
+[model_providers.omlx]
+name = "oMLX (local)"
+base_url = "http://127.0.0.1:8000/v1"
+env_key = "OMLX_API_KEY"
+wire_api = "responses"
+
+[sandbox_workspace_write]
+network_access = true

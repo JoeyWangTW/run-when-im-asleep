@@ -1,0 +1,8 @@
+config.json
+queue/
+runs/
+__pycache__/
+*.pyc
+night/codex_home/*
+!night/codex_home/config.example.toml
+.DS_Store

@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""rwia — run-when-im-asleep: bedtime task intake + overnight local-model execution."""
+import argparse
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from rwia_lib import capacity, config, night, report, router, scheduler, server, specs
+
+
+def cmd_status(cfg, args):
+    cap = capacity.summary(cfg)
+    print(f"router model : {cfg['router_model']}")
+    print(f"night model  : {cfg['night_model']}")
+    print(f"executor     : {cfg['executor']}")
+    print(f"sleep window : {cfg['sleep']['start']} -> {cfg['sleep']['end']}")
+    print(f"size table   : {cap['table']} (minutes)")
+    print(f"capacity     : {cap['line']}")
+    for t in specs.pending(cfg):
+        est = cap["table"].get(t["size"], cap["table"]["M"])
+        print(f"  [{t['size']}] ~{est}m  p{t['priority']}  {t['id']}  {t['title']}")
+
+
+def cmd_intake(cfg, args):
+    history = []
+    def turn(msg):
+        result = router.route(cfg, history, msg)
+        history.append({"role": "user", "content": msg})
+        history.append({"role": "assistant", "content": result.get("raw") or result["message"]})
+        print(f"\n[{result['action']}] {result['message']}")
+        if result.get("warning"):
+            print(f"  ! {result['warning']}")
+        if result.get("task"):
+            print(f"  -> queued {result['spec_path']}")
+            print(f"  -> {capacity.summary(cfg)['line']}")
+        return result
+
+    if args.message:
+        turn(" ".join(args.message))
+        return
+    print("rwia intake — talk to the router (ctrl-d or 'quit' to exit)")
+    print(capacity.summary(cfg)["line"])
+    while True:
+        try:
+            msg = input("\nyou> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+        if not msg:
+            continue
+        if msg.lower() in ("quit", "exit", "q"):
+            break
+        turn(msg)
+
+
+def cmd_task(cfg, args):
+    if args.op == "list":
+        cmd_status(cfg, args)
+        return
+    found = [t for t in specs.pending(cfg) if t["id"] == args.id or t["id"].endswith(args.id)]
+    if not found:
+        print(f"no pending task matching '{args.id}'", file=sys.stderr)
+        sys.exit(1)
+    t = found[0]
+    if args.op == "rm":
+        specs.trash(cfg, t)
+        print(f"removed {t['id']}")
+    elif args.op == "top":
+        specs.set_priority(cfg, t, specs.min_priority(cfg) - 1)
+        print(f"moved {t['id']} to top")
+
+
+def cmd_night(cfg, args):
+    if args.night_op == "status":
+        st = night.load_state(cfg)
+        print(json.dumps(st, indent=2) if st else "no night run recorded yet")
+        return
+    night.start(
+        cfg,
+        once=args.once,
+        task_id=args.task,
+        executor=args.executor,
+        dry=args.dry_run,
+    )
+
+
+def cmd_report(cfg, args):
+    print(report.build(cfg, night_id=args.night))
+
+
+def cmd_ui(cfg, args):
+    server.serve(cfg, port=args.port or cfg["ui_port"])
+
+
+def cmd_schedule(cfg, args):
+    scheduler.schedule(cfg, args.op)
+
+
+def main():
+    p = argparse.ArgumentParser(prog="rwia", description=__doc__)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("status", help="show config, queue, and capacity")
+
+    pi = sub.add_parser("intake", help="talk to the bedtime router (REPL, or one-shot with a message)")
+    pi.add_argument("message", nargs="*", help="one-shot message instead of REPL")
+
+    pt = sub.add_parser("task", help="manage queued tasks")
+    pt.add_argument("op", choices=["list", "rm", "top"])
+    pt.add_argument("id", nargs="?", help="task id (suffix match ok)")
+
+    pn = sub.add_parser("night", help="run or inspect the night shift")
+    pn.add_argument("night_op", nargs="?", default="start", choices=["start", "status"])
+    pn.add_argument("--once", action="store_true", help="run a single task then stop")
+    pn.add_argument("--task", help="run only this task id")
+    pn.add_argument("--executor", choices=["loop", "codex"], help="override configured executor")
+    pn.add_argument("--dry-run", action="store_true", help="show what would run, execute nothing")
+
+    pr = sub.add_parser("report", help="morning report for a night run")
+    pr.add_argument("--night", help="night id (default: latest)")
+
+    pu = sub.add_parser("ui", help="serve the intake web UI (includes the auto-switch scheduler)")
+    pu.add_argument("--port", type=int)
+
+    ps = sub.add_parser("schedule", help="manage the launchd agent that keeps the UI running at login")
+    ps.add_argument("op", choices=["install", "remove", "status"])
+
+    args = p.parse_args()
+    cfg = config.load()
+    {
+        "status": cmd_status,
+        "intake": cmd_intake,
+        "task": cmd_task,
+        "night": cmd_night,
+        "report": cmd_report,
+        "ui": cmd_ui,
+        "schedule": cmd_schedule,
+    }[args.cmd](cfg, args)
+
+
+if __name__ == "__main__":
+    main()

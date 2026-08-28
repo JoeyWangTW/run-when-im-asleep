@@ -1,0 +1,14 @@
+{
+  "base_url": "http://127.0.0.1:8000/v1",
+  "api_key": "sk-your-omlx-key",
+  "router_model": "mlx-community--gemma-4-e2b-it-4bit",
+  "night_model": "Qwen3.8-27B-oQ4e-mtp",
+  "executor": "codex",
+  "ui_port": 8377,
+  "sleep": { "start": "23:30", "end": "07:30" },
+  "auto_start": false,
+  "warm_models": true,
+  "size_minutes": { "S": 15, "M": 45, "L": 90 },
+  "overhead_factor": 0.9,
+  "codex": { "bin": "codex", "extra_args": [] }
+}
