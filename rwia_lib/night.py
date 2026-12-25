@@ -170,7 +170,7 @@ def run_one(cfg, task, night_id, executor, est_min, state):
         last = executors.run(cfg, executor, run_task, workdir, log_path, deadline_ts)
         if last.get("infra_error"):
             break
-        ok, verified, check_out = _success_check(task, workdir)
+        ok, verified, check_out = _success_check(task, workdir, last)
         if ok:
             success = True
             break
@@ -207,10 +207,12 @@ def run_one(cfg, task, night_id, executor, est_min, state):
     return {"infra_error": False}
 
 
-def _success_check(task, workdir):
+def _success_check(task, workdir, result):
     check = task.get("success_check")
     if not check:
-        return True, False, ""  # nothing to verify — trust the executor's done claim
+        # Nothing to verify — trust the executor, but only if it actually claims to be
+        # done. A timeout, turn limit or non-zero codex exit is a failure.
+        return bool(result.get("done")), False, ""
     try:
         p = subprocess.run(
             ["/bin/sh", "-c", check], cwd=workdir, capture_output=True,

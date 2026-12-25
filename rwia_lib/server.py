@@ -9,6 +9,21 @@ _lock = threading.Lock()
 
 _TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
+_LOCAL_HOSTS = ("127.0.0.1", "localhost")
+
+
+def request_allowed(headers, port):
+    """Queued tasks run shell commands, so only the local UI may talk to this server.
+    Binding to 127.0.0.1 doesn't stop web pages open in the browser: check Host (DNS
+    rebinding) and, when the browser sends one, Origin (cross-site requests)."""
+    hosts = {f"{h}:{port}" for h in _LOCAL_HOSTS}
+    if port == 80:
+        hosts.update(_LOCAL_HOSTS)
+    if (headers.get("Host") or "").lower() not in hosts:
+        return False
+    origin = headers.get("Origin")
+    return origin is None or origin.lower() in {f"http://{h}" for h in hosts}
+
 
 def state_payload(cfg):
     cap = capacity.summary(cfg)
@@ -84,7 +99,16 @@ def make_handler(cfg):
             n = int(self.headers.get("Content-Length") or 0)
             return json.loads(self.rfile.read(n) or b"{}")
 
+        def _guard(self):
+            if request_allowed(self.headers, self.server.server_port):
+                return True
+            self.close_connection = True
+            self._send(403, {"error": "forbidden: open the UI at http://127.0.0.1"})
+            return False
+
         def do_GET(self):
+            if not self._guard():
+                return
             if self.path in ("/", "/index.html"):
                 with open(config.path(cfg, "ui", "index.html"), "rb") as f:
                     self._send(200, f.read(), "text/html; charset=utf-8")
@@ -96,6 +120,8 @@ def make_handler(cfg):
                 self._send(404, {"error": "not found"})
 
         def do_POST(self):
+            if not self._guard():
+                return
             try:
                 body = self._body()
             except (ValueError, json.JSONDecodeError):
